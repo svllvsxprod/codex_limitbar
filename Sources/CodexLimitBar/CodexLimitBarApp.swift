@@ -4,11 +4,13 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchAtLogin = LaunchAtLogin()
     private let updater = AppUpdater()
+    private let credits = CreditStore()
     private var menuBar: MenuBarController?
     private var store: UsageStore?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.mainMenu = EditingMenu.make()
         let launchReason = NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
         let launchedAtLogin = launchReason == keyAELaunchedAsLogInItem
@@ -20,8 +22,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             authenticator: authManager
         )
         self.store = store
-        menuBar = MenuBarController(store: store, launchAtLogin: launchAtLogin, updater: updater)
+        menuBar = MenuBarController(store: store, launchAtLogin: launchAtLogin, updater: updater, credits: credits)
         store.start()
+        credits.start()
 
         Task { @MainActor in
             launchAtLogin.offerSetupAtFirstLaunch()

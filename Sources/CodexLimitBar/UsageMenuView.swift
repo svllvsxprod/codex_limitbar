@@ -5,7 +5,9 @@ struct UsageMenuView: View {
     @ObservedObject var store: UsageStore
     @ObservedObject var launchAtLogin: LaunchAtLogin
     @ObservedObject var updater: AppUpdater
+    @ObservedObject var credits: CreditStore
     @State private var showingSettings = false
+    @State private var showingConnections = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -24,10 +26,20 @@ struct UsageMenuView: View {
                 .foregroundStyle(Color.accentColor)
             }
 
-            if showingSettings {
-                settings
-            } else {
-                usageContent
+            MenuContentScrollView {
+                if showingConnections {
+                    CreditSettingsView(store: credits) {
+                        showingConnections = false
+                        showingSettings = false
+                    }
+                } else if showingSettings {
+                    settings
+                } else {
+                    VStack(alignment: .leading, spacing: 14) {
+                        usageContent
+                        CreditBalancesView(store: credits)
+                    }
+                }
             }
 
             Divider()
@@ -94,7 +106,12 @@ struct UsageMenuView: View {
             }
             Button {
                 launchAtLogin.refresh()
-                showingSettings.toggle()
+                if showingConnections {
+                    showingConnections = false
+                    showingSettings = false
+                } else {
+                    showingSettings.toggle()
+                }
             } label: {
                 Image(systemName: showingSettings ? "gearshape.fill" : "gearshape")
                     .font(.system(size: 14))
@@ -116,6 +133,10 @@ struct UsageMenuView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("settings"))
                 .font(.headline)
+
+            Button(L10n.text("credits_settings")) { showingConnections = true }
+
+            Divider()
 
             HStack {
                 Text(L10n.text("launch_at_login"))
@@ -343,10 +364,11 @@ struct UsageMenuView: View {
         HStack {
             Button {
                 store.refresh()
+                Task { await credits.refreshAll() }
             } label: {
                 Label(L10n.text("refresh"), systemImage: "arrow.clockwise")
             }
-            .disabled(store.isRefreshing)
+            .disabled(store.isRefreshing && credits.isRefreshing)
 
             Spacer()
 

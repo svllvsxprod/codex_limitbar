@@ -8,12 +8,13 @@ final class MenuBarController: NSObject {
     private let popover = NSPopover()
     private var observations = Set<AnyCancellable>()
 
-    init(store: UsageStore, launchAtLogin: LaunchAtLogin, updater: AppUpdater) {
+    init(store: UsageStore, launchAtLogin: LaunchAtLogin, updater: AppUpdater, credits: CreditStore) {
         super.init()
         let hosting = NSHostingController(rootView: UsageMenuView(
             store: store,
             launchAtLogin: launchAtLogin,
-            updater: updater
+            updater: updater,
+            credits: credits
         ))
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting

@@ -18,6 +18,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Framewor
 cp "$BIN_DIR/CodexLimitBar" "$APP/Contents/MacOS/CodexLimitBar"
 cp "$ROOT/scripts/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Sources/CodexLimitBar/Resources/limitbar-mark.svg" "$APP/Contents/Resources/"
+cp "$ROOT/Sources/CodexLimitBar/Resources/"service-* "$APP/Contents/Resources/"
 cp -R "$RESOURCE_DIR/"*.lproj "$APP/Contents/Resources/"
 SPARKLE="$ROOT/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 ditto "$SPARKLE" "$APP/Contents/Frameworks/Sparkle.framework"
