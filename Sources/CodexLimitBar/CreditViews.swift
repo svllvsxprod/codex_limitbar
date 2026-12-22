@@ -47,7 +47,7 @@ private struct CreditBalanceRow: View {
             }
             lines.append(L10n.format("credits_checked_format", balance.fetchedAt.formatted(date: .abbreviated, time: .shortened)))
             if balance.planInferred { lines.append(L10n.text("credits_plan_inferred")) }
-            if service == .tripoStudio, balance.allowance != nil { lines.append(L10n.text("credits_tripo_allowance_note")) }
+            if let expiration = balance.expirationSummary { lines.append(expiration) }
         }
         return lines.joined(separator: "\n")
     }
@@ -68,41 +68,23 @@ private struct CreditBalanceRow: View {
                         .font(.system(size: 15, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(state.failure == nil ? Color.primary : .orange)
                 }.frame(height: 26)
-                HStack(spacing: 8) {
-                    Text(state.balance?.planName ?? L10n.text(state.balance?.unlimited == true ? "credits_unlimited" : "credits_period"))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let allowance = state.balance?.allowance {
-                        Text(L10n.format("credits_remaining_format", allowance.remainingSummary)).monospacedDigit()
-                    } else {
-                        Text(L10n.text(state.balance?.unlimited == true ? "credits_no_limit" : "credits_cap_unavailable"))
-                    }
-                }
-                .font(.system(size: 10)).foregroundStyle(.secondary)
-                .frame(height: 14)
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.08))
-                        if let allowance = state.balance?.allowance {
-                            Capsule().fill(balanceColor)
-                                .frame(width: geometry.size.width * allowance.remainingFraction)
+                if state.failure != nil, let balance = state.balance {
+                    Text(L10n.format("credits_stale_format", balance.fetchedAt.formatted(date: .abbreviated, time: .shortened)))
+                        .font(.caption2).foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if service.isMonetary {
+                    HStack(spacing: 6) {
+                        Text(state.balance?.planName ?? L10n.text("credits_money"))
+                        Spacer(minLength: 2)
+                        if let balance = state.balance {
+                            Text(balance.expirationSummary ?? L10n.format("credits_checked_format",
+                                balance.fetchedAt.formatted(date: .omitted, time: .shortened)))
                         }
                     }
-                }.frame(height: 4)
-                .accessibilityHidden(true)
-                HStack(spacing: 6) {
-                    if let balance = state.balance, let extra = balance.additionalCredits,
-                       let total = balance.remaining, extra >= 0, extra <= total {
-                        Text(L10n.format("credits_pool_format", (total - extra).formatted()))
-                        Spacer(minLength: 4)
-                        Text(L10n.format("credits_extra_short_format", extra.formatted()))
-                    } else {
-                        Text(L10n.text(state.balance?.unlimited == true ? "credits_no_limit" : "credits_period_balance"))
-                        Spacer()
-                    }
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+                } else {
+                    quotaDetails
                 }
-                .font(.system(size: 10)).foregroundStyle(.secondary)
-                .frame(height: 14)
             }
             .padding(10)
             .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
@@ -120,13 +102,49 @@ private struct CreditBalanceRow: View {
             }.padding(16).frame(width: 300, alignment: .leading)
         }
     }
+
+    @ViewBuilder private var quotaDetails: some View {
+        HStack(spacing: 8) {
+            Text(state.balance?.planName ?? L10n.text(state.balance?.unlimited == true ? "credits_unlimited" : "credits_period"))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if let allowance = state.balance?.allowance {
+                Text(L10n.format("credits_remaining_format", allowance.remainingSummary)).monospacedDigit()
+            } else {
+                Text(L10n.text(state.balance?.unlimited == true ? "credits_no_limit" : "credits_cap_unavailable"))
+            }
+        }
+        .font(.system(size: 10)).foregroundStyle(.secondary)
+        .frame(height: 14)
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.08))
+                if let allowance = state.balance?.allowance {
+                    Capsule().fill(balanceColor)
+                        .frame(width: geometry.size.width * allowance.remainingFraction)
+                }
+            }
+        }.frame(height: 4)
+        .accessibilityHidden(true)
+        HStack(spacing: 6) {
+            if let balance = state.balance, let extra = balance.additionalCredits,
+               let total = balance.remaining, extra >= 0, extra <= total {
+                Text(L10n.format("credits_pool_format", (total - extra).formatted()))
+                Spacer(minLength: 4)
+                Text(L10n.format("credits_extra_short_format", extra.formatted()))
+            } else {
+                Text(L10n.text(state.balance?.unlimited == true ? "credits_no_limit" : "credits_period_balance"))
+                Spacer()
+            }
+        }
+        .font(.system(size: 10)).foregroundStyle(.secondary)
+        .frame(height: 14)
+    }
 }
 
 struct CreditSettingsView: View {
     @ObservedObject var store: CreditStore
     let back: () -> Void
-    @State private var editing: CreditService?
-    @State private var key = ""
     @State private var disconnecting: Set<CreditService> = []
 
     var body: some View {
@@ -148,43 +166,14 @@ struct CreditSettingsView: View {
                     }
                     Text(L10n.text("credits_" + service.rawValue + "_description"))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if service == .tripoStudio {
-                        HStack {
-                            Button(L10n.text(store.connected.contains(service) ? "credits_sign_in_again" : "credits_connect")) {
-                                store.connectTripo()
-                            }.disabled(disconnecting.contains(service))
-                            disconnectButton(service)
-                        }
-                    } else if editing == service {
-                        SecureField(L10n.text("credits_api_key"), text: $key)
-                            .textFieldStyle(.roundedBorder)
-                            .disabled(store.connecting.contains(service))
-                        HStack {
-                            Button(L10n.text("credits_save")) {
-                                let submittedKey = key
-                                Task {
-                                    if await store.connect(service, key: submittedKey) {
-                                        key = ""
-                                        editing = nil
-                                    }
-                                }
-                            }.disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.connecting.contains(service))
-                            Button(L10n.text("cancel")) {
-                                store.cancelConnection(service)
-                                key = ""
-                                editing = nil
-                            }
-                        }
-                        Link(L10n.text("credits_get_key"), destination: service.settingsURL)
-                            .font(.caption)
-                    } else {
-                        HStack {
-                            Button(L10n.text(store.connected.contains(service) ? "credits_change_key" : "credits_connect")) {
-                                key = ""
-                                editing = service
-                            }.disabled(!store.connecting.isEmpty || disconnecting.contains(service))
-                            disconnectButton(service)
-                        }
+                    HStack {
+                        let connected = store.connected.contains(service)
+                        let action = service.usesBrowser ? "credits_sign_in_again" : "credits_change_key"
+                        Button(L10n.text(connected ? action : "credits_connect")) {
+                            if service.usesBrowser { store.signIn(service) }
+                            else { store.keyWindow.show(service, store: store) }
+                        }.disabled(disconnecting.contains(service) || !store.connecting.isEmpty)
+                        disconnectButton(service)
                     }
                     if let failure = store.states[service]?.failure {
                         Text(failure.message).font(.caption).foregroundStyle(.orange)
@@ -195,7 +184,6 @@ struct CreditSettingsView: View {
             }
             Button(L10n.text("back_to_limits"), action: back)
         }
-        .onDisappear { key = "" }
     }
 
     @ViewBuilder private func disconnectButton(_ service: CreditService) -> some View {
@@ -212,7 +200,7 @@ struct CreditSettingsView: View {
 }
 
 /// Keep the familiar compact panel, adding scrolling only when content exceeds
-/// the screen height (for example, all three connections expanded with errors).
+/// the screen height (for example, all connections expanded with errors).
 struct MenuContentScrollView<Content: View>: View {
     @State private var contentHeight: CGFloat = 1
     @ViewBuilder let content: () -> Content

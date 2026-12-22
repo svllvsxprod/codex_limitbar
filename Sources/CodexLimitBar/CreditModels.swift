@@ -1,18 +1,24 @@
 import Foundation
 
 enum CreditService: String, CaseIterable, Identifiable, Sendable {
-    case tripoStudio, elevenLabs, vidiq
+    case qwenCloud, openAIBilling, gptunnel, elevenLabs, vidiq
+    var usesBrowser: Bool { self == .qwenCloud || self == .openAIBilling }
+    var isMonetary: Bool { self == .openAIBilling || self == .gptunnel }
     var id: String { rawValue }
     var name: String {
         switch self {
-        case .tripoStudio: "Tripo Studio"
+        case .qwenCloud: "QwenCloud"
+        case .openAIBilling: "OpenAI API"
+        case .gptunnel: "GPTunnel"
         case .elevenLabs: "ElevenLabs"
         case .vidiq: "vidIQ"
         }
     }
     var settingsURL: URL {
         switch self {
-        case .tripoStudio: URL(string: "https://studio.tripo3d.ai/")!
+        case .qwenCloud: URL(string: "https://home.qwencloud.com/analytics/token-plan/individual?region=ap-southeast-1")!
+        case .openAIBilling: URL(string: "https://platform.openai.com/settings/organization/billing/overview")!
+        case .gptunnel: URL(string: "https://gptunnel.ru/profile")!
         case .elevenLabs: URL(string: "https://elevenlabs.io/app/settings/api-keys")!
         case .vidiq: URL(string: "https://app.vidiq.com/account/settings/mcp")!
         }
@@ -28,10 +34,20 @@ struct CreditBalance: Equatable, Sendable {
     var planInferred = false
     var allowance: CreditAllowance?
     var additionalCredits: Decimal?
+    var currencyCode: String?
+    var expiresAt: Date?
+    var expiringAmount: Decimal?
+
+    var expirationSummary: String? {
+        guard let expiresAt, let expiringAmount, let currencyCode else { return nil }
+        return L10n.format("credits_expiration_format", expiringAmount.formatted(.currency(code: currencyCode)),
+                           expiresAt.formatted(date: .abbreviated, time: .omitted))
+    }
 
     var displayValue: String {
         if unlimited { return L10n.text("credits_unlimited") }
         guard let remaining else { return "—" }
+        if let currencyCode { return remaining.formatted(.currency(code: currencyCode)) }
         return remaining.formatted(.number.precision(.fractionLength(0...2)))
     }
 }
@@ -58,24 +74,6 @@ struct CreditAllowance: Equatable, Sendable {
 }
 
 enum CreditPlans {
-    // Studio's public plan configuration, checked 2026-11-01. Unknown/legacy
-    // and team plans deliberately have no guessed cap (team seats vary).
-    static func tripo(_ type: String?) -> (name: String?, cap: Decimal?) {
-        guard let type else { return (nil, nil) }
-        let normalized = type.replacingOccurrences(of: "_annually", with: "")
-            .replacingOccurrences(of: "_annual", with: "")
-        switch normalized {
-        case "basic": return ("Free", 200)
-        case "starter": return ("Starter", 750)
-        case "professional": return ("Professional", 3000)
-        case "professional_6k": return ("Professional 6K", 6000)
-        case "professional_12k": return ("Professional 12K", 12000)
-        case "premium": return ("Max", 25000)
-        case "team": return ("Team", nil)
-        default: return (type.replacingOccurrences(of: "_", with: " ").capitalized, nil)
-        }
-    }
-
     // MCP provides the actual allowance, but no plan name. These labels are
     // an explicitly disclosed match against vidIQ's published allowance table.
     static func vidiq(cap: Decimal?) -> String? {
@@ -92,6 +90,7 @@ enum CreditPlans {
 
 enum CreditFailure: Error, Equatable, Sendable {
     case authentication, network, rateLimited, malformedResponse, keychain, signInRequired
+    case billingSignInRequired, vpnUnavailable
     var message: String {
         switch self {
         case .authentication: L10n.text("credits_auth_error")
@@ -100,6 +99,8 @@ enum CreditFailure: Error, Equatable, Sendable {
         case .malformedResponse: L10n.text("credits_format_error")
         case .keychain: L10n.text("credits_keychain_error")
         case .signInRequired: L10n.text("credits_sign_in_required")
+        case .billingSignInRequired: L10n.text("credits_billing_sign_in_required")
+        case .vpnUnavailable: L10n.text("failure_vpn_unavailable")
         }
     }
 }
@@ -119,4 +120,14 @@ protocol CreditCredentialStoring: Sendable {
     func load(_ service: CreditService) throws -> String?
     func save(_ key: String, for service: CreditService) throws
     func delete(_ service: CreditService) throws
+}
+
+@MainActor
+protocol BrowserBalanceProviding: AnyObject {
+    var onBalance: ((CreditBalance) -> Void)? { get set }
+    var onCancel: (() -> Void)? { get set }
+    var onFailure: ((CreditFailure) -> Void)? { get set }
+    func openSignIn()
+    func fetchBalance() async throws -> CreditBalance
+    func disconnect() async
 }

@@ -8,7 +8,8 @@ final class CreditStoreTests: XCTestCase {
     private var defaults: UserDefaults!
     private var credentials: MemoryCredits!
     private var provider: FakeCreditProvider!
-    private var tripo: FakeTripo!
+    private var qwen: FakeBrowser!
+    private var billing: FakeBrowser!
     private var store: CreditStore!
 
     override func setUp() async throws {
@@ -16,8 +17,9 @@ final class CreditStoreTests: XCTestCase {
         defaults = UserDefaults(suiteName: suite)!
         credentials = MemoryCredits()
         provider = FakeCreditProvider()
-        tripo = FakeTripo()
-        store = CreditStore(credentials: credentials, provider: provider, tripo: tripo, defaults: defaults)
+        qwen = FakeBrowser()
+        billing = FakeBrowser()
+        store = CreditStore(credentials: credentials, provider: provider, qwen: qwen, billing: billing, defaults: defaults)
     }
     override func tearDown() async throws {
         store.stop()
@@ -28,24 +30,25 @@ final class CreditStoreTests: XCTestCase {
         await store.refreshAll()
         XCTAssertTrue(store.visibleServices.isEmpty)
         XCTAssertTrue(provider.calls.isEmpty)
-        XCTAssertEqual(tripo.fetchCount, 0)
+        XCTAssertEqual(qwen.fetchCount, 0)
+        XCTAssertEqual(billing.fetchCount, 0)
         XCTAssertEqual(credentials.readCount, 0)
     }
 
     func testSortsByTotalBalanceAndKeepsStableOrderForEqualBalances() async {
-        provider.balances[.elevenLabs] = CreditBalance(remaining: 130780)
-        provider.balances[.vidiq] = CreditBalance(remaining: 1728)
+        provider.balances[.elevenLabs] = CreditBalance(remaining: 9000)
+        provider.balances[.vidiq] = CreditBalance(remaining: 1000)
         _ = await store.connect(.elevenLabs, key: "test")
         _ = await store.connect(.vidiq, key: "test")
-        store.connectTripo()
-        tripo.onBalance?(CreditBalance(remaining: 24280))
-        XCTAssertEqual(store.visibleServices, [.elevenLabs, .tripoStudio, .vidiq])
-        provider.balances[.vidiq] = CreditBalance(remaining: 24280)
+        store.signIn(.qwenCloud)
+        qwen.onBalance?(CreditBalance(remaining: 2000))
+        XCTAssertEqual(store.visibleServices, [.elevenLabs, .qwenCloud, .vidiq])
+        provider.balances[.vidiq] = CreditBalance(remaining: 2000)
         await store.refresh(.vidiq)
-        XCTAssertEqual(store.visibleServices, [.elevenLabs, .tripoStudio, .vidiq])
+        XCTAssertEqual(store.visibleServices, [.elevenLabs, .qwenCloud, .vidiq])
         provider.balances[.vidiq] = CreditBalance(remaining: nil, unlimited: true)
         await store.refresh(.vidiq)
-        XCTAssertEqual(store.visibleServices, [.vidiq, .elevenLabs, .tripoStudio])
+        XCTAssertEqual(store.visibleServices, [.vidiq, .elevenLabs, .qwenCloud])
     }
 
     func testConnectVerifiesThenPersistsOnlySelectedService() async {
@@ -56,7 +59,7 @@ final class CreditStoreTests: XCTestCase {
         XCTAssertEqual(store.states[.elevenLabs]?.balance?.remaining, 123)
         await store.refreshAll()
         XCTAssertEqual(provider.calls, [.elevenLabs, .elevenLabs])
-        let restored = CreditStore(credentials: credentials, provider: provider, tripo: FakeTripo(), defaults: defaults)
+        let restored = CreditStore(credentials: credentials, provider: provider, qwen: FakeBrowser(), billing: FakeBrowser(), defaults: defaults)
         XCTAssertEqual(restored.visibleServices, [.elevenLabs])
     }
 
@@ -101,16 +104,52 @@ final class CreditStoreTests: XCTestCase {
         XCTAssertTrue(credentials.keys.isEmpty)
     }
 
-    func testTripoOnlyAppearsAfterRealBalanceAndDisconnectClearsSession() async {
-        store.connectTripo()
+    func testOldConnectionsKeepWorkingAndRemovedServiceIsPruned() async {
+        let key = "credits.connected-services"
+        defaults.set(["elevenLabs", "tripoStudio", "vidiq"], forKey: key)
+        let restored = CreditStore(credentials: credentials, provider: provider, qwen: qwen, billing: billing, defaults: defaults)
+        XCTAssertEqual(restored.visibleServices, [.elevenLabs, .vidiq])
+        XCTAssertEqual(defaults.stringArray(forKey: key), ["elevenLabs", "vidiq"])
+        await restored.refreshAll()
+        XCTAssertEqual(qwen.fetchCount + billing.fetchCount, 0)
+    }
+
+    func testMoneyAndWebConnectionsStayIndependent() async {
+        store.signIn(.openAIBilling)
+        billing.onBalance?(CreditBalance(remaining: 30, currencyCode: "USD"))
+        provider.balances[.gptunnel] = CreditBalance(remaining: -3, currencyCode: "RUB")
+        _ = await store.connect(.gptunnel, key: "example")
+        XCTAssertEqual(store.visibleServices, [.openAIBilling, .gptunnel])
+        await store.refreshAll()
+        XCTAssertEqual(billing.fetchCount, 1)
+        XCTAssertEqual(credentials.readCount, 1)
+        XCTAssertEqual(qwen.fetchCount, 0)
+        await store.disconnect(.openAIBilling)
+        XCTAssertEqual(billing.disconnectCount, 1)
+        XCTAssertEqual(qwen.disconnectCount, 0)
+        XCTAssertEqual(store.visibleServices, [.gptunnel])
+    }
+
+    func testBrowserFailureDoesNotConnectAndKeyCannotBeUsedInstead() async {
+        let accepted = await store.connect(.openAIBilling, key: "example")
+        XCTAssertFalse(accepted)
+        store.signIn(.openAIBilling)
+        billing.onFailure?(.vpnUnavailable)
         XCTAssertTrue(store.visibleServices.isEmpty)
-        tripo.onBalance?(CreditBalance(remaining: 0))
-        XCTAssertEqual(store.visibleServices, [.tripoStudio])
-        XCTAssertEqual(store.states[.tripoStudio]?.balance?.remaining, 0)
-        await store.disconnect(.tripoStudio)
-        tripo.onBalance?(CreditBalance(remaining: 100))
+        XCTAssertEqual(store.states[.openAIBilling]?.failure, .vpnUnavailable)
+        XCTAssertTrue(provider.calls.isEmpty)
+    }
+
+    func testQwenOnlyAppearsAfterRealBalanceAndDisconnectClearsSession() async {
+        store.signIn(.qwenCloud)
         XCTAssertTrue(store.visibleServices.isEmpty)
-        XCTAssertEqual(tripo.disconnectCount, 1)
+        qwen.onBalance?(CreditBalance(remaining: 0))
+        XCTAssertEqual(store.visibleServices, [.qwenCloud])
+        XCTAssertEqual(store.states[.qwenCloud]?.balance?.remaining, 0)
+        await store.disconnect(.qwenCloud)
+        qwen.onBalance?(CreditBalance(remaining: 100))
+        XCTAssertTrue(store.visibleServices.isEmpty)
+        XCTAssertEqual(qwen.disconnectCount, 1)
     }
 }
 
@@ -137,9 +176,10 @@ private final class MemoryCredits: CreditCredentialStoring, @unchecked Sendable 
     }
 }
 
-@MainActor private final class FakeTripo: TripoBalanceProviding {
+@MainActor private final class FakeBrowser: BrowserBalanceProviding {
     var onBalance: ((CreditBalance) -> Void)?
     var onCancel: (() -> Void)?
+    var onFailure: ((CreditFailure) -> Void)?
     var fetchCount = 0
     var disconnectCount = 0
     func openSignIn() {}

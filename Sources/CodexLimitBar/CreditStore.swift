@@ -6,9 +6,10 @@ final class CreditStore: NSObject, ObservableObject {
     @Published private(set) var connected: Set<CreditService>
     @Published private(set) var states: [CreditService: CreditAccountState] = [:]
     @Published private(set) var connecting: Set<CreditService> = []
+    let keyWindow = KeyConnectionWindow()
     private let credentials: any CreditCredentialStoring
     private let provider: any CreditBalanceProviding
-    private let tripo: any TripoBalanceProviding
+    private let browsers: [CreditService: any BrowserBalanceProviding]
     private let defaults: UserDefaults
     private let interval: Duration
     private var schedule: Task<Void, Never>?
@@ -22,7 +23,9 @@ final class CreditStore: NSObject, ObservableObject {
             let rhs = states[right]?.balance
             if (lhs?.unlimited == true) != (rhs?.unlimited == true) { return lhs?.unlimited == true }
             if lhs?.remaining != rhs?.remaining {
-                return (lhs?.remaining ?? -1) > (rhs?.remaining ?? -1)
+                guard let a = lhs?.remaining else { return false }
+                guard let b = rhs?.remaining else { return true }
+                return a > b
             }
             return CreditService.allCases.firstIndex(of: left)! < CreditService.allCases.firstIndex(of: right)!
         }
@@ -31,28 +34,28 @@ final class CreditStore: NSObject, ObservableObject {
 
     init(credentials: any CreditCredentialStoring = CreditCredentialStore(),
          provider: any CreditBalanceProviding = CreditAPIClient(),
-         tripo: any TripoBalanceProviding = TripoStudioSession(),
+         qwen: any BrowserBalanceProviding = QwenCloudSession(),
+         billing: any BrowserBalanceProviding = OpenAIBillingSession(),
          defaults: UserDefaults = .standard, interval: Duration = .seconds(180)) {
         self.credentials = credentials
         self.provider = provider
-        self.tripo = tripo
+        browsers = [.qwenCloud: qwen, .openAIBilling: billing]
         self.defaults = defaults
         self.interval = interval
-        connected = Set((defaults.stringArray(forKey: Self.settingsKey) ?? []).compactMap(CreditService.init(rawValue:)))
+        let saved = defaults.stringArray(forKey: Self.settingsKey) ?? []
+        let active = saved.filter { $0 != "tripoStudio" }
+        if active != saved { defaults.set(active, forKey: Self.settingsKey) }
+        connected = Set(active.compactMap(CreditService.init(rawValue:)))
         super.init()
-        tripo.onBalance = { [weak self] balance in
-            guard let self, self.connected.contains(.tripoStudio) || self.connecting.contains(.tripoStudio) else { return }
-            self.connected.insert(.tripoStudio)
-            self.connecting.remove(.tripoStudio)
-            self.states[.tripoStudio] = CreditAccountState(balance: balance)
-            self.persist()
-        }
-        tripo.onCancel = { [weak self] in
-            guard let self else { return }
-            self.connecting.remove(.tripoStudio)
-            if !self.connected.contains(.tripoStudio) {
-                Task { await self.tripo.disconnect() }
+        for (service, session) in browsers {
+            session.onBalance = { [weak self] balance in
+                guard let self, self.connecting.remove(service) != nil else { return }
+                self.connected.insert(service)
+                self.states[service] = CreditAccountState(balance: balance)
+                self.persist()
             }
+            session.onCancel = { [weak self] in self?.endSignIn(service) }
+            session.onFailure = { [weak self] failure in self?.endSignIn(service, failure: failure) }
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
     }
@@ -74,15 +77,30 @@ final class CreditStore: NSObject, ObservableObject {
         requests.values.forEach { $0.cancel() }
     }
 
-    func connectTripo() {
-        connecting.insert(.tripoStudio)
-        states[.tripoStudio]?.failure = nil
-        tripo.openSignIn()
+    func signIn(_ service: CreditService) {
+        guard let session = browsers[service], !connecting.contains(service) else { return }
+        cancelConnection(service)
+        connecting.insert(service)
+        states[service]?.failure = nil
+        session.openSignIn()
+    }
+
+    private func endSignIn(_ service: CreditService, failure: CreditFailure? = nil) {
+        guard connecting.contains(service) else { return }
+        if let failure { states[service, default: CreditAccountState()].failure = failure }
+        if connected.contains(service) || failure != nil {
+            connecting.remove(service)
+        } else {
+            Task {
+                await browsers[service]?.disconnect()
+                connecting.remove(service)
+            }
+        }
     }
 
     @discardableResult
     func connect(_ service: CreditService, key: String) async -> Bool {
-        guard service != .tripoStudio, !connecting.contains(service) else { return false }
+        guard !service.usesBrowser, !connecting.contains(service) else { return false }
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty, !key.contains("\n"), !key.contains("\r") else {
             states[service, default: CreditAccountState()].failure = .authentication
@@ -124,12 +142,12 @@ final class CreditStore: NSObject, ObservableObject {
 
     func disconnect(_ service: CreditService) async {
         do {
-            if service != .tripoStudio { try credentials.delete(service) }
+            if !service.usesBrowser { try credentials.delete(service) }
             cancelConnection(service)
             connected.remove(service)
             states[service] = nil
             persist()
-            if service == .tripoStudio { await tripo.disconnect() }
+            await browsers[service]?.disconnect()
         } catch {
             states[service, default: CreditAccountState()].failure = .keychain
         }
@@ -146,7 +164,7 @@ final class CreditStore: NSObject, ObservableObject {
         generations[service] = generation
         states[service, default: CreditAccountState()].isRefreshing = true
         let task = Task {
-            if service == .tripoStudio { return try await tripo.fetchBalance() }
+            if let session = browsers[service] { return try await session.fetchBalance() }
             guard let key = try credentials.load(service) else { throw CreditFailure.authentication }
             return try await provider.fetch(service: service, apiKey: key)
         }

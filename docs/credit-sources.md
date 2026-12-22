@@ -1,47 +1,53 @@
 # Credit balance integrations
 
-Each connection is opt-in. Disconnected providers are neither rendered nor polled. Successful verification precedes key persistence and connection activation. Balances are not persisted to disk; an in-memory previous result remains visibly stale after a failed refresh. Disconnect invalidates in-flight work so late responses cannot restore a removed connection.
+Each connection is optional. The app activates it after the first successful balance check. It only polls connected services, every three minutes, after wake and on manual refresh. On failure the last successful balance remains visible with a warning. Disconnecting a service hides its card, clears its local key or website session and invalidates outstanding requests.
+
+## QwenCloud
+
+Sign in to [Analytics → Token Plan → Individual](https://home.qwencloud.com/analytics/token-plan/individual?region=ap-southeast-1) in the Singapore region. The app reads the plan name and the **In-plan Quota** section. The bar represents `Remaining / Total` using the values displayed by the account. This preserves fractional credits and works across plans without a fixed allowance table. **Reset time** is the next quota reset reported by the service.
+
+The [Token Plan usage guide](https://docs.qwencloud.com/token-plan/token-plan-usage-quota) distinguishes subscription quota, Credit Packs and Pay-As-You-Go billing. The subscription bar excludes both the separate packs and the Pay-As-You-Go balance.
+
+## OpenAI API
+
+Sign in to the desired organization's [Billing → Overview](https://platform.openai.com/settings/organization/billing/overview). This requires access to [API billing settings](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform). The app runs the same connectivity check as for Codex before opening and refreshing Billing.
+
+The card reads **API credit balance** in USD, accepting the older **Credit balance** label as well. It excludes the gift card **Wallet balance** and does not estimate remaining funds from costs or Codex usage. If **Next expiration** includes a valid date and amount, the card identifies the portion that expires on that date. No API key or admin key is required.
+
+## GPTunnel
+
+The app requests [`GET https://gptunnel.ru/v1/balance`](https://docs.gptunnel.ru/getting-started/balance/) with the API key in the `Authorization` header. It uses the account associated with the key, without a `useWalletBalance` override. An `orgId` identifies an organization account. A null value indicates a personal account.
+
+The card shows the signed `balance` in RUB. It excludes bonuses and the separate borrowing limit (`creditLimit`).
 
 ## ElevenLabs subscriptions
 
-`GET https://api.elevenlabs.io/v1/user/subscription`, authenticated with `xi-api-key`. Remaining included credits are `max(0, character_limit - character_count)`. `next_character_count_reset_unix` supplies the renewal date. Missing required fields are an error, not zero. Paid overage extensions are not prepaid credits and are not added.
-
-Source: [ElevenLabs subscription reference](https://elevenlabs.io/docs/api-reference/user/subscription/get).
+The app calls [`GET https://api.elevenlabs.io/v1/user/subscription`](https://elevenlabs.io/docs/api-reference/user/subscription/get) with the key in `xi-api-key`. The response supplies the tier, current allowance and next refill date (`next_character_count_reset_unix`). Remaining included credits are `max(0, character_limit - character_count)`. Paid overage cannot increase that remainder. The response does not distinguish purchases from rollover credits.
 
 ## vidIQ
 
-`https://mcp.vidiq.com/mcp`, authenticated with an API key in `Authorization: Bearer`. The client initializes a Streamable HTTP MCP session, sends the initialized notification and calls only the free `vidiq_balance` tool. Both JSON and SSE responses are supported, including structured and text results. `totalCredits` already includes add-ons. `type: unlimited` is preserved; null is never converted to zero. The renewal date applies only to renewable credits.
+The app authenticates to `https://mcp.vidiq.com/mcp` using a bearer API key. It starts a [Streamable HTTP MCP session](https://modelcontextprotocol.io/specification/2025-03-26/basic/transports), sends the initialized notification and calls only the free `vidiq_balance` tool. The parser supports JSON and SSE responses with either structured or text results. See [vidIQ MCP](https://support.vidiq.com/en/articles/15082430-vidiq-mcp) and [API key authentication](https://vidiq.com/gemini-cli/).
 
-Sources: [vidIQ MCP](https://support.vidiq.com/en/articles/15082430-vidiq-mcp), [API key authentication](https://vidiq.com/gemini-cli/), [MCP transport](https://modelcontextprotocol.io/specification/2025-03-26/basic/transports).
-
-## Tripo Studio
-
-Studio and developer API credits are separate. This integration opens the Studio website in a dedicated persistent WebKit profile. Users complete their own login. It observes the website’s GET `/v2/studio/user/profile/payment` response and reads `data.wallet.total_credit`. The endpoint and field were verified against Studio’s public JavaScript on 2026-11-01; this is an internal website interface, not a stable public API.
-
-Only numeric wallet balances and the validated membership type cross the WebKit bridge. Authentication remains inside the website session; passwords, bearer tokens, cookies and unrelated profile fields are not sent to the native message handler. Refresh replays only the observed payment GET within that page, and reloads the website once after an authorization failure to allow its normal session renewal. Closing an unfinished connection clears its isolated local session. Disconnect clears that app-owned WebKit profile without touching Safari or Chrome.
-
-Source: [Tripo Studio and API credit separation](https://www.tripo3d.ai/help/api-plugins/tripo-studiotripo-api). Website changes, sign-in restrictions or interactive verification can require the user to reconnect. No API wallet fallback is used.
+The total (`totalCredits`) already includes `addOnCredits`. The bar shows `renewableCredits / maxRenewableCredits`. The next refill date applies only to the renewable pool. The app preserves unlimited plans and labels plan names inferred from the [published allowance table](https://support.vidiq.com/en/articles/13928456-features-credits-by-plan). The 6,000-credit allowance can mean Max or Coaching. Unknown allowances work without a guessed plan name.
 
 ## Storage and transport
 
-API keys use a dedicated Keychain service, one account per provider, local to this device. Only connected-service identifiers go into preferences. API requests use an ephemeral URLSession with cookies and URL cache disabled, bounded timeouts and no redirects, so credentials cannot be forwarded to another origin. These services are independent of the existing OpenAI connectivity gate and never receive ChatGPT credentials.
+GPTunnel, ElevenLabs and vidIQ keys are stored per service in the local macOS Keychain after successful verification. For those providers the app uses an ephemeral URLSession with bounded timeouts, no cookies, no URL cache and no redirects. It never forwards Codex credentials to them.
 
-## Allowances and presentation
+QwenCloud and OpenAI API use separate persistent WebKit profiles owned by the app. Users sign in directly to the provider. The app does not import browser sessions from Safari or Chrome. Website layout changes, expired sessions or interactive verification may interrupt automatic refresh. A missing or ambiguous balance is an error and never becomes zero.
 
-All connected cards share one layout and sort by total remaining credits descending; unlimited comes first, missing balances last, ties use stable provider order. The bars show **remaining** period credits, matching Codex: full means the allowance is available. Known period and extra pools are separate. Dates are in card details, explicitly distinguishing next refill from last successful balance check.
+Standard Edit menu shortcuts work in secure fields and WebKit sign-in windows through the native responder chain. The Paste button reads text on demand. The app does not monitor the clipboard or read the Bitwarden vault. WebKit supplies missing autocomplete hints on supported sign-in forms without accessing field values. The password manager must support the credential type in macOS. Browser extensions in Chrome do not run in these WebKit profiles.
 
-- ElevenLabs: `tier` supplies the name, `character_count / character_limit` supplies usage. Use the actual account allowance, not a fixed tier cap. The response does not separate purchased/rollover pools, so no extra balance is invented. Overage may exceed the displayed cap; the remaining balance and bar clamp to zero.
-- vidIQ: `(maxRenewableCredits - renewableCredits) / maxRenewableCredits` supplies usage. `addOnCredits` remains separate. MCP does not supply the name: labels are disclosed as inferred from the [published allowance table](https://support.vidiq.com/en/articles/13928456-features-credits-by-plan), checked 2026-11-01. 6,000 is ambiguous (Max / Coaching); unknown allowances still work without a guessed name.
-- Tripo: match `member.type` to Studio's published plan configuration (2026-11-01): basic 200; starter 750; professional 3,000; professional_6k 6,000; professional_12k 12,000; premium (Max) 25,000. Annual variants have the same monthly allowance. The expiring wallet pool is compared with this allowance; non-expiring credits stay separate. This mapping is disclosed in card details. Unknown/legacy/team caps are left unavailable (team seats vary); expiring credits exceeding the mapped allowance also suppress the bar rather than invent usage. Mapping will need review when Studio changes plans.
+## Presentation
 
-Sources: [Studio plans](https://www.tripo3d.ai/product-doc/getting-started/pricing-credits), Studio public `CEBpg2hY.js` plan configuration. No checkout or purchase calls are made.
-
-Standard Edit-menu key equivalents route through the native responder chain, including SwiftUI secure fields and WebKit login windows. No global keyboard interceptor or clipboard storage is used.
+Cards sort by descending numeric balance across all units, with unlimited first and missing balances last. Ties retain provider order. No currency or credit conversion takes place. Bars show **remaining** period credits, matching Codex. Monetary balances appear without a bar. Card details include the last successful check and, when available, refill or expiration information.
 
 ## Service marks
 
-Icons are bundled locally, so opening the menu makes no logo-network requests. They identify third-party services; their respective owners retain the trademarks.
+The app bundles the marks locally so opening the menu requires no logo downloads. The marks belong to their respective owners.
 
-- ElevenLabs: official symbol from [brand resources](https://elevenlabs.io/brand), `https://11labs-nonprd-15f22c1d.s3.eu-west-3.amazonaws.com/a2ea339b-8b5e-41bb-b706-24eda8a4c9e3/elevenlabs-symbol.svg`.
-- Tripo: official `i-tripo:tripo` SVG displayed in the Studio header, retrieved from its computed CSS on 2026-11-01. Original vector path and colours preserved.
-- vidIQ: official site icon, `https://vidiq.com/favicons/apple-icon-120x120.png`.
+- QwenCloud uses its [site SVG](https://img.alicdn.com/imgextra/i2/O1CN01wHlGmF1rS8bDEWSXV_!!6000000005629-55-tps-28-28.svg).
+- OpenAI API reuses the [existing menu bar mark](../Sources/CodexLimitBar/Resources/limitbar-mark.svg).
+- GPTunnel uses its [site icon](https://gptunnel.ru/assets/favicon.svg) on a white background.
+- ElevenLabs uses the [official symbol](https://11labs-nonprd-15f22c1d.s3.eu-west-3.amazonaws.com/a2ea339b-8b5e-41bb-b706-24eda8a4c9e3/elevenlabs-symbol.svg) from its [brand resources](https://elevenlabs.io/brand).
+- vidIQ uses its [site icon](https://vidiq.com/favicons/apple-icon-120x120.png).

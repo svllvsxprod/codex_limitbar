@@ -38,7 +38,7 @@
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138?style=for-the-badge&amp;logo=swift&amp;logoColor=white">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-000000?style=for-the-badge&amp;logo=apple&amp;logoColor=white">
   <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple_Silicon-ready-555555?style=for-the-badge&amp;logo=apple&amp;logoColor=white">
-  <img alt="Release 0.5.0" src="https://img.shields.io/badge/release-0.5.0-18A66A?style=for-the-badge">
+  <img alt="Release 0.6.0" src="https://img.shields.io/badge/release-0.6.0-18A66A?style=for-the-badge">
 </p>
 
 <p align="center">
@@ -67,22 +67,23 @@ This project is an independent utility and is not affiliated with OpenAI.
 
 - Actual remaining usage for the primary weekly or short Codex window.
 - Additional model limits when they are present in the account response.
-- Exact local time of the next reset.
-- Available manual resets; “—” when the server does not provide a count.
-- Optional Tripo Studio, ElevenLabs subscription and vidIQ credit balances. Only connected services appear in the menu.
+- Local time of each usage window’s next scheduled reset.
+- Available manual resets, or “—” when the server does not provide a count.
+- [Reset announcements](#reset-announcements) in the main panel and optional macOS reminders.
+- [QwenCloud, GPTunnel, OpenAI API, ElevenLabs and vidIQ balances](#other-service-balances). Only connected services appear in the menu.
 - Explicit loading, stale-data, expired-authentication, rate-limit, network, VPN-gate, and unknown-format states.
 - Manual refresh with coalescing to prevent duplicate concurrent requests.
 - Background usage refresh every three minutes, including while the panel is closed.
 - Optional launch at login through the system `SMAppService` API: gear button → “Launch at login”.
 - Independent ChatGPT device login with an app-owned session stored in macOS Keychain.
-- Dynamic remaining percentage beneath the OpenAI blossom in the menu bar.
+- Dynamic remaining percentage beside the OpenAI blossom in the menu bar.
 - Accumulated primary Codex-window usage spent during the current day.
 - Automatic English or Russian UI localization based on the macOS language.
 - Native SwiftUI and AppKit interface, with GitHub updates powered by Sparkle 2.
 
 ## Installation
 
-1. Download `Codex-Limit-Bar-0.5.0.dmg` from [GitHub Releases](https://github.com/svllvsxprod/codex_limitbar/releases/latest).
+1. Download `Codex-Limit-Bar-0.6.0.dmg` from [GitHub Releases](https://github.com/svllvsxprod/codex_limitbar/releases/latest).
 2. Open the DMG and drag `Codex Limit Bar.app` into `Applications`.
 3. Launch the app. Because the current build is ad-hoc signed, macOS may require the first launch through the **Open** context-menu command.
 4. Select **Independent sign-in** in the app panel, paste the copied code into the ChatGPT page that opens, and complete authorization.
@@ -100,25 +101,39 @@ Starting with 0.4.0, the app checks for updates every six hours. New versions ar
 
 The feed and update archives are signed with Ed25519. GitHub checks do not send ChatGPT tokens, and Sparkle system profiling is disabled. Users upgrading from 0.3.0 or earlier need to install the DMG manually once.
 
+## Reset announcements
+
+Every five minutes the app checks [Codex Resets](https://codex-resets.com/), with [TiboSay](https://tibosay.com/cli) as a fallback if the first source is unavailable. An announcement in the main panel links to the original X post by [@thsottiaux](https://x.com/thsottiaux). The app ignores predictions and past events.
+
+Enable reminders in Settings and allow macOS notifications. Choose a lead time of 5, 15, 30 or 60 minutes. The default is 15 minutes. If the announcement has no specific time, the app sends one notification about the announcement itself.
+
+[OpenAI distinguishes two kinds of promotional reset](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex). An automatic reset refreshes limits for eligible accounts. A banked reset is available to use later. An announcement does not guarantee that your account qualifies. The app still reads your own limits and available resets from Codex.
+
 ## Other service balances
 
 Open the gear → **Services and credits**. Each service connects independently and appears in the menu only after successful verification.
 
-- **Tripo Studio:** choose Connect and sign in in the separate window. This reads the Studio website wallet, not the separate developer API wallet. The session stays in an isolated WebKit profile owned by this app.
-- **ElevenLabs:** create a key with **User: Read** access in your subscription account, enter it in the secure field, and select Verify and save. The balance is the included credit remainder (`character_limit − character_count`); paid overage allowances are not counted as remaining credits.
-- **vidIQ:** create a key in **Account Settings → MCP**, then verify and save it in the app. The balance includes add-on credits. Checking it is free.
+- **QwenCloud** — select **Connect** and sign in. The app reads your remaining credits and plan allowance from [Analytics → Token Plan → Individual](https://home.qwencloud.com/analytics/token-plan/individual?region=ap-southeast-1) in the Singapore region. Pay-As-You-Go billing is separate.
+- **OpenAI API** — sign in to your organization’s [Billing → Overview](https://platform.openai.com/settings/organization/billing/overview). The card shows **API credit balance** in US dollars, plus the next expiring amount and date when available. It excludes gift card funds under **Wallet balance**.
+- **GPTunnel** — enter your API key and select **Verify and save**. [GPTunnel returns](https://docs.gptunnel.ru/getting-started/balance/) the personal or organization balance associated with the key in rubles, excluding bonuses and credit limits.
+- **ElevenLabs** — create a key with **User: Read** access for your subscription. The app shows remaining included credits for the period. It excludes paid overage allowances.
+- **vidIQ** — create a key in **Account Settings → MCP**. The balance includes add-on credits. Checking it is free.
 
-ElevenLabs and vidIQ keys are stored in macOS Keychain. Connected services refresh every three minutes, after wake, and on manual refresh. Failed refreshes retain the last balance with a stale-data indication. Disconnect removes the key or local Tripo session, hides the service and stops polling it.
+The app stores keys in macOS Keychain and uses separate WebKit profiles for QwenCloud and OpenAI API. Verify the amount at the top of the window before clicking **Connect**. The app reuses each persistent profile on restart while the website session remains valid.
 
-Cards share consistent spacing and service icons, sorted by total remaining credits in descending order. Bars show **remaining** period credits, matching Codex. Plan and additional credit pools are displayed separately when the source distinguishes them. Click a card for the next refill date and the last successful balance check. Standard editing shortcuts, including ⌘V, work in native fields and the Tripo window.
+Standard editing shortcuts, including ⌘V, work in key fields and sign-in windows. These windows stay open when you switch to Bitwarden. Buttons open the installed Bitwarden app and macOS AutoFill settings. AutoFill depends on the form and the installed credential provider. For GPTunnel, ElevenLabs and vidIQ, select the API key entry. Keys are submitted for validation when you click **Verify and save**.
 
-ElevenLabs provides the account tier and current allowance. vidIQ plan names are inferred from published allowance tiers; Tripo uses known Studio plan allowances. Unknown limits are never guessed.
+**Disconnect** removes the selected service’s key or local session, hides its card and stops polling it.
+
+Connected services refresh every three minutes, after wake and on manual refresh. Failed refreshes retain the last balance with a stale-data indication. Click a card for the last successful balance check and the next refill date, if available.
+
+Cards sort by descending numeric balance without converting currencies or credits. Bars show **remaining** period credits. Monetary balances appear without a bar. The app shows plan and extra credits separately when the source distinguishes them. ElevenLabs provides the account tier and current allowance. The app infers vidIQ plan names from published allowances.
 
 See [balance sources and limitations](docs/credit-sources.md).
 
 ## VPN Check
 
-Before each OpenAI request, the app concurrently sends credential-free `HEAD` requests to YouTube, Speedtest, and WhatsApp.
+Before requesting Codex limits or opening and refreshing OpenAI API Billing, the app sends parallel `HEAD` requests to YouTube, Speedtest and WhatsApp without credentials.
 
 - If at least one service responds, the OpenAI request is allowed.
 - If all three services are unavailable, the app does not read the local token or contact OpenAI.

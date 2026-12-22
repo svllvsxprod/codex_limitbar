@@ -4,11 +4,11 @@ import XCTest
 
 final class CreditResponseParserTests: XCTestCase {
     func testElevenLabsUsesAccountAllowanceRatherThanHardcodedTier() throws {
-        let balance = try CreditResponseParser.elevenLabs(Data(#"{"tier":"creator","character_count":19220,"character_limit":150000,"next_character_count_reset_unix":1796091180}"#.utf8))
+        let balance = try CreditResponseParser.elevenLabs(Data(#"{"tier":"creator","character_count":20000,"character_limit":150000,"next_character_count_reset_unix":1893456000}"#.utf8))
         XCTAssertEqual(balance.planName, "Creator")
-        XCTAssertEqual(balance.remaining, 130780)
+        XCTAssertEqual(balance.remaining, 130000)
         XCTAssertEqual(balance.allowance?.limit, 150000)
-        XCTAssertEqual(balance.allowance?.used, 19220)
+        XCTAssertEqual(balance.allowance?.used, 20000)
         XCTAssertNil(balance.additionalCredits)
     }
 
@@ -31,26 +31,6 @@ final class CreditResponseParserTests: XCTestCase {
         XCTAssertEqual(CreditPlans.vidiq(cap: 6000), "Max / Coaching")
     }
 
-    func testTripoSeparatesPurchasedCreditsAndSupportsPlanVariants() throws {
-        for (type, cap) in [("basic", 200), ("starter", 750), ("professional", 3000), ("professional_6k", 6000), ("professional_12k_annual", 12000), ("premium", 25000)] {
-            let json = "{\"code\":0,\"data\":{\"member\":{\"type\":\"\(type)\"},\"wallet\":{\"total_credit\":\(cap + 100),\"expiring_credit\":\(cap - 100)}}}"
-            let balance = try CreditResponseParser.tripo(Data(json.utf8))
-            XCTAssertEqual(balance.allowance?.limit, Decimal(cap), type)
-            XCTAssertEqual(balance.allowance?.used, 100, type)
-            XCTAssertEqual(balance.additionalCredits, 200, type)
-        }
-    }
-
-    func testTripoUnknownOrAmbiguousWalletDoesNotInventUsage() throws {
-        for json in [
-            #"{"code":0,"data":{"member":{"type":"team"},"wallet":{"total_credit":80000,"expiring_credit":80000}}}"#,
-            #"{"code":0,"data":{"member":{"type":"premium"},"wallet":{"total_credit":30000,"expiring_credit":30000}}}"#,
-            #"{"code":0,"data":{"member":{"type":"premium"},"wallet":{"total_credit":24280}}}"#
-        ] {
-            XCTAssertNil(try CreditResponseParser.tripo(Data(json.utf8)).allowance)
-        }
-    }
-
     func testUsageBarHandlesOverageZeroAndInvalidCaps() {
         XCTAssertEqual(CreditAllowance(used: 120, limit: 100)?.remainingFraction, 0)
         XCTAssertEqual(CreditAllowance(remaining: 100, limit: 100)?.remainingFraction, 1)
@@ -71,13 +51,6 @@ final class CreditResponseParserTests: XCTestCase {
         for json in [#"{}"#, #"{"character_limit":10000}"#, #"{"character_count":null,"character_limit":10000}"#, #"{"character_count":-1,"character_limit":10000}"#] {
             XCTAssertThrowsError(try CreditResponseParser.elevenLabs(Data(json.utf8)))
         }
-    }
-
-    func testTripoReadsStudioWalletNotAPIWallet() throws {
-        let balance = try CreditResponseParser.tripo(Data(#"{"code":0,"data":{"wallet":{"total_credit":1250.5,"expiring_credit":200}}}"#.utf8))
-        XCTAssertEqual(balance.remaining, Decimal(string: "1250.5"))
-        XCTAssertThrowsError(try CreditResponseParser.tripo(Data(#"{"code":0,"data":{"balance":500}}"#.utf8)))
-        XCTAssertThrowsError(try CreditResponseParser.tripo(Data(#"{"code":401,"data":{"wallet":{"total_credit":0}}}"#.utf8)))
     }
 
     func testVidiqTotalIncludesAddOnsWithoutDoubleCounting() throws {

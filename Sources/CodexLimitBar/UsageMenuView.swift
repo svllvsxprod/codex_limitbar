@@ -6,6 +6,7 @@ struct UsageMenuView: View {
     @ObservedObject var launchAtLogin: LaunchAtLogin
     @ObservedObject var updater: AppUpdater
     @ObservedObject var credits: CreditStore
+    @ObservedObject var resets: ResetMonitor
     @State private var showingSettings = false
     @State private var showingConnections = false
 
@@ -36,7 +37,9 @@ struct UsageMenuView: View {
                     settings
                 } else {
                     VStack(alignment: .leading, spacing: 14) {
+                        if resets.report?.announcement != nil { ResetBanner(monitor: resets) }
                         usageContent
+                        if resets.report?.announcement == nil { ResetBanner(monitor: resets) }
                         CreditBalancesView(store: credits)
                     }
                 }
@@ -55,6 +58,7 @@ struct UsageMenuView: View {
             // Read the system state while this page is visible; never re-register here.
             while !Task.isCancelled {
                 launchAtLogin.refresh()
+                await resets.checkAccess()
                 do {
                     try await Task.sleep(for: .seconds(2))
                 } catch {
@@ -135,6 +139,10 @@ struct UsageMenuView: View {
                 .font(.headline)
 
             Button(L10n.text("credits_settings")) { showingConnections = true }
+
+            Divider()
+
+            ResetPreferences(monitor: resets)
 
             Divider()
 
@@ -365,10 +373,11 @@ struct UsageMenuView: View {
             Button {
                 store.refresh()
                 Task { await credits.refreshAll() }
+                Task { await resets.refresh() }
             } label: {
                 Label(L10n.text("refresh"), systemImage: "arrow.clockwise")
             }
-            .disabled(store.isRefreshing && credits.isRefreshing)
+            .disabled(store.isRefreshing && (credits.isRefreshing || credits.connected.isEmpty) && resets.isRefreshing)
 
             Spacer()
 

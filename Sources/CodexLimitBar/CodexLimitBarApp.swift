@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchAtLogin = LaunchAtLogin()
     private let updater = AppUpdater()
     private let credits = CreditStore()
+    private let resets = ResetMonitor()
     private var menuBar: MenuBarController?
     private var store: UsageStore?
 
@@ -22,9 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             authenticator: authManager
         )
         self.store = store
-        menuBar = MenuBarController(store: store, launchAtLogin: launchAtLogin, updater: updater, credits: credits)
+        menuBar = MenuBarController(store: store, launchAtLogin: launchAtLogin, updater: updater, credits: credits, resets: resets)
         store.start()
         credits.start()
+        resets.start()
 
         Task { @MainActor in
             launchAtLogin.offerSetupAtFirstLaunch()

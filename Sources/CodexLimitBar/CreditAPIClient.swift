@@ -33,7 +33,11 @@ final class CreditAPIClient: CreditBalanceProviding {
                 return try CreditResponseParser.elevenLabs(data)
             case .vidiq:
                 return try await vidiq(apiKey)
-            case .tripoStudio:
+            case .gptunnel:
+                return try await GPTunnelClient.fetch(apiKey: apiKey, session: session)
+            case .openAIBilling:
+                throw CreditFailure.billingSignInRequired
+            case .qwenCloud:
                 throw CreditFailure.signInRequired
             }
         } catch let error as CreditFailure { throw error }
@@ -41,7 +45,7 @@ final class CreditAPIClient: CreditBalanceProviding {
         catch { throw CreditFailure.network }
     }
 
-    private static func check(_ response: URLResponse) throws {
+    static func check(_ response: URLResponse) throws {
         guard let response = response as? HTTPURLResponse else { throw CreditFailure.network }
         switch response.statusCode {
         case 200..<300: return
@@ -54,7 +58,7 @@ final class CreditAPIClient: CreditBalanceProviding {
     private func vidiq(_ key: String) async throws -> CreditBalance {
         let (hello, sessionID) = try await rpc(key: key, method: "initialize", id: 1, params: [
             "protocolVersion": "2025-03-26", "capabilities": [:],
-            "clientInfo": ["name": "CodexLimitBar", "version": "0.5.0"]
+            "clientInfo": ["name": "CodexLimitBar", "version": "0.6.0"]
         ])
         let version = (hello["result"] as? [String: Any])?["protocolVersion"] as? String ?? "2025-03-26"
         _ = try await rpc(key: key, method: "notifications/initialized", id: nil,
@@ -129,31 +133,6 @@ enum CreditResponseParser {
                              renewsAt: value.next_character_count_reset_unix.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil },
                              planName: value.tier?.replacingOccurrences(of: "_", with: " ").capitalized,
                              allowance: CreditAllowance(used: value.character_count, limit: value.character_limit))
-    }
-
-    static func tripo(_ data: Data) throws -> CreditBalance {
-        struct Response: Decodable {
-            let code: Int
-            let data: Payment
-            struct Payment: Decodable {
-                let wallet: Wallet
-                let member: Member?
-                struct Member: Decodable { let type: String? }
-                struct Wallet: Decodable {
-                    let total_credit: Decimal
-                    let expiring_credit: Decimal?
-                }
-            }
-        }
-        guard let value = try? JSONDecoder().decode(Response.self, from: data),
-              value.code == 0, value.data.wallet.total_credit >= 0 else { throw CreditFailure.malformedResponse }
-        let wallet = value.data.wallet
-        let plan = CreditPlans.tripo(value.data.member?.type)
-        let periodRemaining = wallet.expiring_credit.flatMap { $0 >= 0 && $0 <= wallet.total_credit ? $0 : nil }
-        let allowance = plan.cap.flatMap { cap in periodRemaining.flatMap { CreditAllowance(remaining: $0, limit: cap) } }
-        return CreditBalance(remaining: wallet.total_credit, planName: plan.name,
-                             allowance: allowance,
-                             additionalCredits: periodRemaining.map { wallet.total_credit - $0 })
     }
 
     static func rpcEvent(_ text: String, id: Int) throws -> [String: Any]? {

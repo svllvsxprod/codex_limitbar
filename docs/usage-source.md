@@ -16,6 +16,16 @@ Authoritative references:
 - Official `account/rateLimits/read` response types: https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/v2/account.rs
 - Official backend route implementation: https://github.com/openai/codex/blob/main/codex-rs/backend-client/src/client/rate_limit_resets.rs
 
+## Public reset announcements
+
+The app checks [Codex Resets](https://codex-resets.com/) every five minutes using its [public status API](https://codex-resets.com/api/docs) at `https://codex-resets.com/api/v1/status`. If that source is unavailable, it tries [TiboSay](https://tibosay.com/cli) at `https://tibosay.com/api/codex/v1/status`. The requests do not include account identifiers, usage data or credentials.
+
+The app reads `data.scheduled_reset` and requires a link to a post by [@thsottiaux](https://x.com/thsottiaux) on X. A null value means the feed lists no upcoming announcement. Forecasts, watches and completed resets do not trigger notifications. The main panel links to the tracker and the source post so users can check the wording and eligibility.
+
+The [feed schema](https://codex-resets.com/api/openapi.json) distinguishes an automatic reset (`regular`) from a grant of a manual reset (`banked`). [OpenAI explains how these offers work](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex). An announcement cannot establish whether a particular account qualifies. It never changes the personal usage windows or available reset count in the app.
+
+With reminders enabled and macOS notification permission granted, the app uses `scheduled_for` to schedule a local notification 5, 15, 30 or 60 minutes before the event. The default lead time is 15 minutes. If no time is available, the app sends a single announcement notice without guessing a deadline. Public feeds may report an event late or miss it entirely.
+
 ## Authentication order
 
 1. App-owned ChatGPT OAuth stored in macOS Keychain.
